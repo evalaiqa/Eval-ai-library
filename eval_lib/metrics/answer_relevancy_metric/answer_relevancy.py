@@ -12,7 +12,8 @@ from math import exp
 from eval_lib.testcases_schema import EvalTestCase
 from eval_lib.metric_pattern import MetricPattern
 from eval_lib.llm_client import chat_complete
-from eval_lib.utils import score_agg, extract_json_block, split_into_statements
+from eval_lib.judge_json import ask_judge_json, list_of_objects
+from eval_lib.utils import score_agg, split_into_statements
 
 # Constants for verdict weights
 VERDICT_WEIGHTS = {
@@ -116,9 +117,10 @@ class AnswerRelevancyMetric(MetricPattern):
             "Return only a JSON array of objects:\n"
             '[{"type": "claim|non_claim|not_in_answer", "verdict": "fully|mostly|partial|minor|none|n/a", "reason": "<one sentence>"}]'
         )
-        text, cost = await chat_complete(self.model, [{"role": "user", "content": prompt}], temperature=0.0)
-        raw_json = extract_json_block(text)
-        verdicts = json.loads(raw_json)
+        verdicts, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=0.0, expect=list, validate=list_of_objects,
+        )
 
         scored = [v for v in verdicts if _is_scored(v)]
         scores = [VERDICT_WEIGHTS.get((v.get("verdict") or "").strip().lower(), 0.0) for v in scored]

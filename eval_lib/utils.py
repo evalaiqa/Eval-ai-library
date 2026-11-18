@@ -29,7 +29,17 @@ MAX_STATEMENTS = 12
 _MD_EMPHASIS = re.compile(r"(\*\*|__|\*|`)")
 _LINE_LIST_MARKER = re.compile(r"^(?:\d{1,2}[.)]|[-*•])\s+")
 _INLINE_ENUM = re.compile(r"(?<=\s)\d{1,2}\)\s+")
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=\S)")
+# Sentence ends: ". ! ?" and the Devanagari danda (।, ॥) / Arabic-script
+# question mark and full stop (؟ ۔) when followed by whitespace; the CJK
+# full-width "。！？" also without whitespace (Chinese and Japanese put no
+# space after a sentence), but not inside a run of marks or before a closing
+# quote/bracket.
+_SENTENCE_END = re.compile(
+    r"(?<=[.!?।॥؟۔])\s+(?=\S)"
+    r"|(?<=[。！？])(?![。！？”」』）)\s])"
+    r"|(?<=[。！？][”」』）)])\s*(?=\S)"
+    r"|(?<=[。！？])\s+(?=\S)"
+)
 
 
 def split_into_statements(text: str, max_statements: int = MAX_STATEMENTS) -> List[str]:

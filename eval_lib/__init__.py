@@ -7,7 +7,7 @@ A powerful library for evaluating AI models with support for multiple LLM provid
 and a wide range of evaluation metrics for RAG systems and AI agents.
 """
 
-__version__ = "0.8.4"
+__version__ = "0.8.5"
 __author__ = "Aleksandr Meshkov"
 
 # Core evaluation functions
@@ -17,6 +17,12 @@ from eval_lib.price import model_pricing
 
 # Few-shot calibration examples (shared, reusable across metrics)
 from eval_lib.few_shot import FewShotExample
+
+# Supported languages (one list for every language-aware metric)
+from eval_lib.languages import SUPPORTED_LANGUAGES, detect_language
+
+# Shared judge JSON request with one repair retry
+from eval_lib.judge_json import ask_judge_json, JudgeJSONError
 
 # Test case schemas
 from eval_lib.testcases_schema import (
@@ -63,6 +69,7 @@ from eval_lib.metrics import (
     GEval,
     CustomEvalMetric
 )
+from eval_lib.metrics.faithfulness_metric import rescore_faithfulness
 
 # Agent Metrics
 from eval_lib.agent_metrics import (
@@ -185,6 +192,14 @@ __all__ = [
     # Few-shot
     "FewShotExample",
 
+    # Languages
+    "SUPPORTED_LANGUAGES",
+    "detect_language",
+
+    # Judge JSON
+    "ask_judge_json",
+    "JudgeJSONError",
+
     # LLM
     "chat_complete",
     "get_embeddings",
@@ -196,6 +211,7 @@ __all__ = [
     "AnswerRelevancyMetric",
     "AnswerPrecisionMetric",
     "FaithfulnessMetric",
+    "rescore_faithfulness",
     "ContextualRelevancyMetric",
     "ContextualPrecisionMetric",
     "ContextualRecallMetric",

@@ -8,13 +8,12 @@ Holistic approach: one verdict for the entire dialogue. Flow is a property of
 the sequence, not independent turns — a single broken turn can derail the whole
 conversation, and averaging per-turn scores would dilute that signal.
 """
-import json
 from typing import Any, Dict, Tuple
 
 from eval_lib.llm_client import chat_complete
+from eval_lib.judge_json import ask_judge_json, object_with
 from eval_lib.metric_pattern import ConversationalMetricPattern
 from eval_lib.testcases_schema import ConversationalEvalTestCase
-from eval_lib.utils import extract_json_block
 
 
 VERDICT_WEIGHTS = {
@@ -117,20 +116,13 @@ Verdict: {"verdict": "none", "reason": "Assistant ignores the user's explicit re
             '"key_issues": [string, ...], '
             '"reason": "<one or two sentences explaining the verdict>"}'
         )
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
+        data, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=0.0, expect=dict, validate=object_with("verdict"),
         )
-        try:
-            data = json.loads(extract_json_block(text))
-            if "verdict" not in data:
-                raise ValueError("Missing 'verdict' field")
-            data.setdefault("key_issues", [])
-            data.setdefault("reason", "")
-            return data, cost or 0.0
-        except Exception as e:
-            raise RuntimeError(f"Failed to parse verdict: {e}\n{text}")
+        data.setdefault("key_issues", [])
+        data.setdefault("reason", "")
+        return data, cost
 
     # ==================== MAIN EVALUATION ====================
 

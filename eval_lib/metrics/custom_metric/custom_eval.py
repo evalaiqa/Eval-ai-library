@@ -42,9 +42,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from eval_lib.few_shot import FEW_SHOT_DEFAULT_MAX_CHARS
 from eval_lib.llm_client import chat_complete
+from eval_lib.judge_json import ask_judge_json, list_of_objects
 from eval_lib.metric_pattern import MetricPattern
 from eval_lib.testcases_schema import EvalTestCase
-from eval_lib.utils import extract_json_block, score_agg
+from eval_lib.utils import score_agg
 
 _PLACEHOLDER_RE = re.compile(r"\{\{(\w+)\}\}")
 
@@ -402,18 +403,10 @@ JSON:"""
         few_shot_block: str = "",
     ) -> Tuple[List[Dict[str, str]], float]:
         prompt = self._prompt_evaluate(kept_criteria, used_names, values, few_shot_block)
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=self._llm_temperature(),
+        verdicts, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=self._llm_temperature(), expect=list, validate=list_of_objects,
         )
-        try:
-            raw_json = extract_json_block(text)
-            verdicts = json.loads(raw_json)
-            if not isinstance(verdicts, list):
-                raise ValueError("Expected JSON array of verdicts")
-        except Exception as e:
-            raise RuntimeError(f"Failed to parse verdicts: {e}\n{text}")
 
         if len(verdicts) < len(kept_criteria):
             verdicts.extend(
@@ -432,25 +425,18 @@ JSON:"""
         few_shot_block: str = "",
     ) -> Tuple[int, str, float]:
         prompt = self._prompt_direct(kept_criteria, used_names, values, few_shot_block)
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=self._llm_temperature(),
-        )
-        try:
-            raw_json = extract_json_block(text)
-            obj = json.loads(raw_json)
-            if not isinstance(obj, dict):
-                raise ValueError("Expected JSON object with 'score' field")
-            raw = obj.get("score")
-            if raw is None:
+        def _direct_score(data: Dict[str, Any]) -> None:
+            if data.get("score") is None:
                 raise ValueError("Missing 'score' field")
-            raw_score = int(round(float(raw)))
-            raw_score = max(0, min(10, raw_score))
-            reason = str(obj.get("reason", "")).strip()
-        except Exception as e:
-            raise RuntimeError(f"Failed to parse direct score: {e}\n{text}")
-        return raw_score, reason, cost or 0.0
+            float(data["score"])  # non-numeric -> retry
+
+        obj, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=self._llm_temperature(), expect=dict, validate=_direct_score,
+        )
+        raw_score = max(0, min(10, int(round(float(obj["score"])))))
+        reason = str(obj.get("reason", "")).strip()
+        return raw_score, reason, cost
 
     async def evaluate(self, test_case: EvalTestCase) -> Dict[str, Any]:
         # Step 1: resolve all addressable data for this test case.

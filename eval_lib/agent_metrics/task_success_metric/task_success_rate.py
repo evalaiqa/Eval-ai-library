@@ -3,14 +3,25 @@
 Task Success Rate Metric: Evaluates whether the AI assistant successfully helped
 the user achieve their goal in a conversation.
 
-Score calculation: Softmax aggregation of success criteria verdicts
+Score calculation: power-mean (TCVA) aggregation of success criteria verdicts.
+The reason is built from the verdicts and the score (met / unmet criteria), in
+the language of the assistant's replies.
 """
 import json
 from typing import List, Dict, Any, Optional, Tuple, Union
 from eval_lib.testcases_schema import ConversationalEvalTestCase, EvalTestCase
 from eval_lib.metric_pattern import ConversationalMetricPattern, MetricPattern
 from eval_lib.llm_client import chat_complete
-from eval_lib.utils import score_agg, extract_json_block
+from eval_lib.judge_json import ask_judge_json, list_of_objects
+from eval_lib.languages import detect_language
+from eval_lib.languages.reason_templates import (
+    clean_judge_reason,
+    format_score,
+    join_sentences,
+    quote_item,
+    render,
+)
+from eval_lib.utils import score_agg
 
 
 # Verdict weights for task completion levels
@@ -21,6 +32,64 @@ VERDICT_WEIGHTS = {
     "minor": 0.3,      # Criterion minimally addressed
     "none": 0.0        # Criterion not satisfied at all
 }
+
+# A criterion counts as met from "mostly" upwards.
+MET_WEIGHT = VERDICT_WEIGHTS["mostly"]
+
+
+def _verdict_weight(verdict: Dict[str, Any]) -> float:
+    # Same lookup as the score, so the reason can never disagree with it.
+    return VERDICT_WEIGHTS.get(verdict.get("verdict", "none"), 0.0)
+
+
+def build_task_reason(
+    criteria: List[Any],
+    verdicts: List[Dict[str, Any]],
+    score: float,
+    threshold: float,
+    lang: str,
+) -> str:
+    """Reason built from the criterion verdicts and the final score, in *lang*.
+
+    Lists every criterion that is not met (verdict below "mostly") with the
+    judge's reason for it.
+    """
+    success = score >= threshold
+    weights = [_verdict_weight(v) for v in verdicts]
+    if success:
+        status = "t_done"
+    elif any(w > 0 for w in weights):
+        status = "t_partial"
+    else:
+        status = "t_failed"
+    parts = [
+        render(lang, status),
+        render(lang, "score", score=format_score(score), threshold=format_score(threshold)),
+    ]
+    if not criteria:
+        parts.append(render(lang, "t_no_criteria"))
+        return join_sentences(parts, lang)
+    met = sum(1 for w in weights if w >= MET_WEIGHT)
+    parts.append(render(lang, "t_counts", met=met, total=len(criteria)))
+    unmet = []
+    for criterion, verdict, weight in zip(criteria, verdicts, weights):
+        if weight >= MET_WEIGHT:
+            continue
+        label = verdict.get("verdict")
+        label = label if isinstance(label, str) and label else "none"
+        why = clean_judge_reason(verdict.get("reason"))
+        item = f"{quote_item(str(criterion))} ({label})"
+        unmet.append(f"{item} — {why}" if why else item)
+    if unmet:
+        parts.append(render(lang, "t_unmet", items="; ".join(unmet)))
+    return join_sentences(parts, lang)
+
+
+def _dialogue_language(turns) -> str:
+    """Language of the assistant's replies, else of the user's, else English."""
+    assistant = " ".join(str(t.actual_output or "") for t in turns)
+    user = " ".join(str(t.input or "") for t in turns)
+    return detect_language(assistant) or detect_language(user) or "en"
 
 
 class TaskSuccessRateMetric(MetricPattern, ConversationalMetricPattern):
@@ -157,24 +226,10 @@ Criteria: [
             "Return only a JSON array of strings."
         )
 
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0
+        criteria, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt, temperature=0.0, expect=list
         )
-
-        try:
-            raw_json = extract_json_block(text)
-            criteria = json.loads(raw_json)
-
-            if not isinstance(criteria, list):
-                raise ValueError("Expected JSON array of criteria")
-
-            return criteria, cost or 0.0
-
-        except Exception as e:
-            raise RuntimeError(
-                f"Failed to parse success criteria: {e}\n{text}")
+        return criteria, cost
 
     async def _generate_verdicts(
         self,
@@ -205,68 +260,28 @@ Criteria: [
             "No extra text."
         )
 
-        text, cost = await chat_complete(
+        verdicts, cost, _ = await ask_judge_json(
+            chat_complete,
             self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0
+            prompt,
+            temperature=0.0,
+            expect=list,
+            validate=list_of_objects,
         )
 
-        try:
-            raw_json = extract_json_block(text)
-            verdicts = json.loads(raw_json)
+        # Ensure verdicts match criteria length: pad or truncate.
+        if len(verdicts) < len(criteria):
+            verdicts.extend(
+                {"verdict": "none", "reason": "Missing evaluation"}
+                for _ in range(len(criteria) - len(verdicts))
+            )
+        elif len(verdicts) > len(criteria):
+            verdicts = verdicts[:len(criteria)]
 
-            if not isinstance(verdicts, list):
-                raise ValueError("Expected JSON array of verdicts")
-
-            # Ensure verdicts match criteria length
-            if len(verdicts) != len(criteria):
-                # Pad or truncate to match
-                if len(verdicts) < len(criteria):
-                    verdicts.extend(
-                        [{"verdict": "none", "reason": "Missing evaluation"}] * (len(criteria) - len(verdicts)))
-                else:
-                    verdicts = verdicts[:len(criteria)]
-
-            # Calculate aggregated score from verdicts
-            weights = [VERDICT_WEIGHTS.get(
-                v.get("verdict", "none"), 0.0) for v in verdicts]
-            score = round(score_agg(weights, temperature=self.temperature), 4)
-
-            return verdicts, score, cost or 0.0
-
-        except Exception as e:
-            raise RuntimeError(f"Failed to parse verdicts: {e}\n{text}")
-
-    async def _summarize_verdicts(
-        self,
-        verdicts: List[Dict[str, str]]
-    ) -> Tuple[str, float]:
-        """
-        Generate concise summary of task success assessment.
-
-        Args:
-            verdicts: List of verdict objects with reasons
-
-        Returns:
-            Tuple of (summary_text, llm_cost)
-        """
-        # Take up to 6 most relevant verdicts for summary
-        bullets = "\n".join(f"- {v['reason']}" for v in verdicts[:6])
-
-        prompt = (
-            "Write a concise (max 2 sentences) overall assessment of task success, "
-            "based on these observations:\n\n"
-            f"{bullets}\n\n"
-            "Summary:"
-        )
-
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0
-        )
-
-        return text.strip(), cost or 0.0
+        # Calculate aggregated score from verdicts
+        weights = [_verdict_weight(v) for v in verdicts]
+        score = round(score_agg(weights, temperature=self.temperature), 4)
+        return verdicts, score, cost
 
     # ==================== MAIN EVALUATION ====================
 
@@ -311,13 +326,16 @@ Criteria: [
         )
         total_cost += cost
 
-        # Step 5: Generate summary explanation
-        summary, cost = await self._summarize_verdicts(verdicts)
-        total_cost += cost
-
-        # Step 6: Determine success
+        # Step 5: Determine success
         final_score = verdict_score
         success = final_score >= self.threshold
+
+        # Step 6: Reason from the verdicts and the score (no extra LLM call),
+        # in the language of the assistant's replies.
+        language = _dialogue_language(test_case.turns)
+        summary = build_task_reason(
+            success_criteria, verdicts, final_score, self.threshold, language
+        )
 
         # Step 7: Build evaluation log
         evaluation_log = {
@@ -335,7 +353,7 @@ Criteria: [
             "comment_success_criteria_source": "Whether success_criteria came from the caller (user_provided) or LLM generation (llm_inferred).",
             "verdicts": verdicts,
             "comment_verdicts": "LLM-generated verdicts assessing each criterion (fully/mostly/partial/minor/none).",
-            "verdict_weights": {i: VERDICT_WEIGHTS.get(v["verdict"], 0.0) for i, v in enumerate(verdicts)},
+            "verdict_weights": {i: _verdict_weight(v) for i, v in enumerate(verdicts)},
             "comment_verdict_weights": "Numeric weights assigned to each verdict for score calculation.",
             "final_score": final_score,
             "comment_final_score": f"Weighted average of verdict scores using softmax aggregation (temperature={self.temperature}).",
@@ -343,8 +361,9 @@ Criteria: [
             "temperature": self.temperature,
             "success": success,
             "comment_success": "Whether the task success score meets the required threshold.",
+            "language": language,
             "final_reason": summary,
-            "comment_reasoning": "Concise explanation of the overall task completion assessment."
+            "comment_reasoning": "Built from the criterion verdicts and the final score: met and unmet criteria."
         }
 
         result = {

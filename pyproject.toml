@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eval-ai-library"
-version = "0.8.4"
+version = "0.8.5"
 description = "Comprehensive AI Model Evaluation Framework with support for multiple LLM providers"
 readme = "README.md"
 authors = [
@@ -144,6 +144,13 @@ vectors = [
 deterministic = [
     "jsonschema>=4.0.0",
     "langdetect>=1.0.9",
+    "snowballstemmer>=2.2.0",
+]
+
+# Word-form folding for AnswerPrecisionMetric (PrecisionConfig(use_stemming=True)).
+# Snowball stemmers, pure Python, no dependencies.
+stemming = [
+    "snowballstemmer>=2.2.0",
 ]
 
 # Everything in one go — equivalent to the pre-0.7.0 default install.
@@ -171,6 +178,7 @@ full = [
     "sentence-transformers>=2.0.0",
     "jsonschema>=4.0.0",
     "langdetect>=1.0.9",
+    "snowballstemmer>=2.2.0",
 ]
 
 # ----- developer / docs -----------------------------------------------------
@@ -181,6 +189,7 @@ dev = [
     "flake8>=6.0.0",
     "mypy>=1.0.0",
     "isort>=5.12.0",
+    "snowballstemmer>=2.2.0",
 ]
 docs = [
     "sphinx>=6.0.0",

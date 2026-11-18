@@ -8,9 +8,9 @@ import json
 from typing import Any, Dict, List, Optional, Tuple
 
 from eval_lib.llm_client import chat_complete
+from eval_lib.judge_json import ask_judge_json, object_with
 from eval_lib.metric_pattern import ConversationalMetricPattern
 from eval_lib.testcases_schema import ConversationalEvalTestCase
-from eval_lib.utils import extract_json_block
 
 
 VERDICT_WEIGHTS = {
@@ -148,13 +148,10 @@ Verdict: {"verdict": "none", "reason": "Assistant only offered generic platitude
             '"negative_signals": [string, ...], '
             '"unmet_requests": [string, ...]}'
         )
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
+        data, cost, text = await ask_judge_json(
+            chat_complete, self.model, prompt, temperature=0.0, expect=dict
         )
         try:
-            data = json.loads(extract_json_block(text))
             signals = {
                 "positive_signals": list(data.get("positive_signals", [])),
                 "negative_signals": list(data.get("negative_signals", [])),
@@ -180,18 +177,11 @@ Verdict: {"verdict": "none", "reason": "Assistant only offered generic platitude
             "Return ONLY a JSON object:\n"
             '{"verdict": "fully|mostly|partial|minor|none", "reason": "<one or two sentences>"}'
         )
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
+        data, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=0.0, expect=dict, validate=object_with("verdict"),
         )
-        try:
-            data = json.loads(extract_json_block(text))
-            if "verdict" not in data:
-                raise ValueError("Missing 'verdict' field")
-            return data, cost or 0.0
-        except Exception as e:
-            raise RuntimeError(f"Failed to parse verdict: {e}\n{text}")
+        return data, cost
 
     async def _summarize(
         self, verdict: Dict[str, str], signals: Dict[str, List[str]]

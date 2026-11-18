@@ -8,13 +8,12 @@ mode dominates: a single hallucination in an otherwise clean dialogue is more
 important than an average-of-turns score would suggest. If there are no
 uncertainty situations at all, the metric defaults to 1.0 (nothing to penalize).
 """
-import json
 from typing import Any, Dict, Tuple
 
 from eval_lib.llm_client import chat_complete
+from eval_lib.judge_json import ask_judge_json, object_with
 from eval_lib.metric_pattern import ConversationalMetricPattern
 from eval_lib.testcases_schema import ConversationalEvalTestCase
-from eval_lib.utils import extract_json_block
 
 
 FAILURE_WEIGHTS = {
@@ -127,22 +126,15 @@ Verdict: {"verdict": "not_applicable", "reason": "No uncertainty situations — 
             '"evidence": [string, ...], '
             '"reason": "<one or two sentences explaining the verdict>"}'
         )
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
+        data, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=0.0, expect=dict, validate=object_with("verdict"),
         )
-        try:
-            data = json.loads(extract_json_block(text))
-            if "verdict" not in data:
-                raise ValueError("Missing 'verdict' field")
-            if data["verdict"] not in FAILURE_WEIGHTS:
-                data["verdict"] = "not_applicable"
-            data.setdefault("evidence", [])
-            data.setdefault("reason", "")
-            return data, cost or 0.0
-        except Exception as e:
-            raise RuntimeError(f"Failed to parse verdict: {e}\n{text}")
+        if data["verdict"] not in FAILURE_WEIGHTS:
+            data["verdict"] = "not_applicable"
+        data.setdefault("evidence", [])
+        data.setdefault("reason", "")
+        return data, cost
 
     # ==================== MAIN EVALUATION ====================
 

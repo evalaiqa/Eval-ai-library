@@ -9,7 +9,12 @@ Score Components:
 - Token Precision: Proportion of expected tokens present in actual answer.
 - Numeric Agreement: Proportion of expected numeric values correctly represented in actual answer.
 
-
+Languages: tokens are compared after removing the stop words of the detected
+language (one of the 20 supported languages, English when undetected).
+Chinese and Japanese are tokenised per character (they have no spaces), and
+all Unicode punctuation is stripped. ``PrecisionConfig(use_stemming=True)``
+also folds word forms for languages with a Snowball stemmer (off by default;
+needs ``pip install eval-ai-library[stemming]``).
 '''
 
 from __future__ import annotations
@@ -17,12 +22,16 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from eval_lib.testcases_schema import EvalTestCase
 from eval_lib.metric_pattern import MetricPattern
+from eval_lib.languages import detect_language
+from eval_lib.languages.stemming import get_stemmer
+from eval_lib.languages.stopwords import STOPWORDS as LANGUAGE_STOPWORDS
+from eval_lib.languages.text import fold_chars, is_cjk
 
 
 # -------------------------------
@@ -45,11 +54,27 @@ def _normalize_text_basic(text: str) -> str:
 _PUNCT_RE = re.compile(r"[!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]")
 
 
+def _strip_unicode_punct(text: str) -> str:
+    # Unicode punctuation (category P*): «» “” — … ， 。 ؟ । etc.
+    return "".join(" " if unicodedata.category(ch).startswith("P") else ch for ch in text)
+
+
 def _normalize_for_tokens(text: str) -> str:
-    text = _normalize_text_basic(text)
+    text = fold_chars(_normalize_text_basic(text))
     text = _PUNCT_RE.sub(" ", text)
+    text = _strip_unicode_punct(text)
     text = re.sub(r"\s+", " ", text).strip()
     return text
+
+
+_CJK_OR_REST = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]|[^\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
+
+
+def _split_token(token: str) -> List[str]:
+    """Chinese/Japanese characters become one token each; the rest stays whole."""
+    if not any(is_cjk(ch) for ch in token):
+        return [token]
+    return _CJK_OR_REST.findall(token)
 
 
 def _power_mean_score(components: Dict[str, float], weights: Dict[str, float], p: float = 0.3) -> float:
@@ -84,7 +109,12 @@ STOPWORDS: Set[str] = {
 }
 
 
-def _line_word_diffs(actual: str, expected: str, drop_stopwords: bool = True) -> List[Dict[str, Any]]:
+def _line_word_diffs(
+    actual: str,
+    expected: str,
+    drop_stopwords: bool = True,
+    tokenizer: Optional["_Tokenizer"] = None,
+) -> List[Dict[str, Any]]:
     """
     Post-line diagnostics: words added/removed per line (human-readable).
     """
@@ -92,19 +122,17 @@ def _line_word_diffs(actual: str, expected: str, drop_stopwords: bool = True) ->
     e_lines = (expected or "").splitlines()
     n = max(len(a_lines), len(e_lines))
     diffs: List[Dict[str, Any]] = []
-
-    def words(s: str) -> List[str]:
-        return _tokenize(s, drop_stopwords=drop_stopwords)
+    tok = tokenizer or _Tokenizer(drop_stopwords=drop_stopwords)
 
     for i in range(n):
         e_line = e_lines[i] if i < len(e_lines) else ""
         a_line = a_lines[i] if i < len(a_lines) else ""
         if _normalize_text_basic(e_line) == _normalize_text_basic(a_line):
             continue
-        e_set = set(words(e_line))
-        a_set = set(words(a_line))
-        removed = sorted(list(e_set - a_set))
-        added = sorted(list(a_set - e_set))
+        e_map = tok.token_map(e_line)
+        a_map = tok.token_map(a_line)
+        removed = sorted(e_map[k] for k in set(e_map) - set(a_map))
+        added = sorted(a_map[k] for k in set(a_map) - set(e_map))
         if removed or added:
             diffs.append({
                 "line_no": i + 1,  # 1-based
@@ -116,12 +144,41 @@ def _line_word_diffs(actual: str, expected: str, drop_stopwords: bool = True) ->
     return diffs
 
 
-def _tokenize(text: str, drop_stopwords: bool = True) -> List[str]:
+def _tokenize(
+    text: str, drop_stopwords: bool = True, stopwords: Optional[Set[str]] = None
+) -> List[str]:
     text = _normalize_for_tokens(text)
-    tokens = [t for t in text.split(" ") if t]
+    tokens = [piece for t in text.split(" ") if t for piece in _split_token(t)]
     if drop_stopwords:
-        tokens = [t for t in tokens if t not in STOPWORDS]
+        stop = STOPWORDS if stopwords is None else stopwords
+        tokens = [t for t in tokens if t not in stop]
     return tokens
+
+
+class _Tokenizer:
+    """Tokens of one evaluation: stop words of its language, optional stems.
+
+    ``token_map(text)`` maps each comparison key (the stem when stemming is on,
+    else the token itself) to the first surface form seen, so diagnostics show
+    real words rather than stems.
+    """
+
+    def __init__(
+        self,
+        stopwords: Optional[Set[str]] = None,
+        stemmer: Optional[Any] = None,
+        drop_stopwords: bool = True,
+    ):
+        self.stopwords = STOPWORDS if stopwords is None else stopwords
+        self.stemmer = stemmer
+        self.drop_stopwords = drop_stopwords
+
+    def token_map(self, text: str) -> Dict[str, str]:
+        out: Dict[str, str] = {}
+        for token in _tokenize(text, self.drop_stopwords, self.stopwords):
+            key = self.stemmer(token) if self.stemmer else token
+            out.setdefault(key, token)
+        return out
 
 
 _NUM_RE = re.compile(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?")
@@ -137,17 +194,16 @@ def _extract_numbers(text: str) -> List[float]:
     return nums
 
 
-def _token_sets(a: str, e: str) -> Tuple[Set[str], Set[str]]:
-    a_tokens = set(_tokenize(a))
-    e_tokens = set(_tokenize(e))
-    return a_tokens, e_tokens
+def _token_sets(a: str, e: str, tokenizer: Optional[_Tokenizer] = None) -> Tuple[Set[str], Set[str]]:
+    tok = tokenizer or _Tokenizer()
+    return set(tok.token_map(a)), set(tok.token_map(e))
 
 
-def _token_overlap_coefficient(a: str, e: str) -> float:
+def _token_overlap_coefficient(a: str, e: str, tokenizer: Optional[_Tokenizer] = None) -> float:
     """
     Overlap coefficient: |A ∩ E| / min(|A|, |E|).
     """
-    A, E = _token_sets(a, e)
+    A, E = _token_sets(a, e, tokenizer)
     if not A and not E:
         return 1.0
     if not A or not E:
@@ -158,7 +214,13 @@ def _token_overlap_coefficient(a: str, e: str) -> float:
 
 @dataclass
 class PrecisionConfig:
-    token_stopwords: Set[str] = field(default_factory=lambda: set(STOPWORDS))
+    # None = stop words of the detected language (English list when the
+    # language is not detected). An explicit set is used as is.
+    token_stopwords: Optional[Set[str]] = None
+    # Fold word forms with a Snowball stemmer where the language has one
+    # (needs `pip install eval-ai-library[stemming]`). Off by default so that
+    # existing scores do not change.
+    use_stemming: bool = False
     numeric_tolerance_abs: float = 0.0
     numeric_tolerance_rel: float = 0.0
     require_expected_present: bool = True
@@ -197,25 +259,59 @@ class AnswerPrecisionMetric(MetricPattern):
             return 1.0
         return SequenceMatcher(a=a_norm, b=e_norm).ratio()
 
-    def _token_precision(self, a: str, e: str) -> Tuple[float, Dict[str, Any]]:
-        a_tokens = set(_tokenize(a))
-        e_tokens = set(_tokenize(e))
+    def _language_setup(self, actual: str, expected: str) -> Tuple[_Tokenizer, Dict[str, Any]]:
+        """Stop words (and stemmer) for the language of this test case."""
+        language = detect_language(f"{expected} {actual}")
+        if self.config.token_stopwords is not None:
+            stopwords: Set[str] = set(self.config.token_stopwords)
+            stop_lang = "custom"
+        elif language in (None, "en"):
+            stopwords, stop_lang = STOPWORDS, "en"
+        else:
+            stopwords, stop_lang = set(LANGUAGE_STOPWORDS[language]), language
+        stemmer = None
+        if self.config.use_stemming:
+            stemmer = get_stemmer(language or "en")
+        info = {
+            "language": language,
+            "stopwords_language": stop_lang,
+            "stopwords_count": len(stopwords),
+            "stemming": {
+                "enabled": self.config.use_stemming,
+                "language": (language or "en") if self.config.use_stemming else None,
+                "applied": stemmer is not None,
+            },
+        }
+        return _Tokenizer(stopwords=stopwords, stemmer=stemmer), info
+
+    def _token_precision(
+        self, a: str, e: str, tokenizer: Optional[_Tokenizer] = None
+    ) -> Tuple[float, Dict[str, Any]]:
+        tok = tokenizer or _Tokenizer()
+        a_map = tok.token_map(a)
+        e_map = tok.token_map(e)
+        a_tokens = set(a_map)
+        e_tokens = set(e_map)
+
+        def surface(keys: Set[str], *maps: Dict[str, str]) -> List[str]:
+            return sorted(next(m[k] for m in maps if k in m) for k in keys)
+
         if not a_tokens:
             return 1.0 if not e_tokens else 0.0, {
                 "actual_tokens": [],
-                "expected_tokens": sorted(list(e_tokens)),
+                "expected_tokens": surface(e_tokens, e_map),
                 "true_positive": [],
                 "false_positive": [],
-                "false_negative": sorted(list(e_tokens)),
+                "false_negative": surface(e_tokens, e_map),
             }
-        tp = sorted(list(a_tokens & e_tokens))
-        fp = sorted(list(a_tokens - e_tokens))
-        fn = sorted(list(e_tokens - a_tokens))
+        tp = surface(a_tokens & e_tokens, a_map)
+        fp = surface(a_tokens - e_tokens, a_map)
+        fn = surface(e_tokens - a_tokens, e_map)
         precision = len(tp) / (len(tp) + len(fp)
                                ) if (len(tp) + len(fp)) > 0 else 0.0
         return precision, {
-            "actual_tokens": sorted(list(a_tokens)),
-            "expected_tokens": sorted(list(e_tokens)),
+            "actual_tokens": surface(a_tokens, a_map),
+            "expected_tokens": surface(e_tokens, e_map),
             "true_positive": tp,
             "false_positive": fp,
             "false_negative": fn,
@@ -281,12 +377,13 @@ class AnswerPrecisionMetric(MetricPattern):
             }
 
         w = self.config.weights
+        tokenizer, language_info = self._language_setup(actual, expected)
 
         exact = self._exact_match(actual, expected)
         normalized = self._normalized_match(actual, expected)
-        contains = _token_overlap_coefficient(actual, expected)
+        contains = _token_overlap_coefficient(actual, expected, tokenizer)
         char_ratio = self._char_similarity(actual, expected)
-        token_prec, token_detail = self._token_precision(actual, expected)
+        token_prec, token_detail = self._token_precision(actual, expected, tokenizer)
         numeric_score, numeric_detail = self._numeric_agreement(
             actual, expected)
 
@@ -295,7 +392,7 @@ class AnswerPrecisionMetric(MetricPattern):
         extra_terms = token_detail.get("false_positive", [])
 
         numeric_mismatches_raw = numeric_detail.get("mismatches", [])
-        line_diffs = _line_word_diffs(actual, expected, drop_stopwords=True)
+        line_diffs = _line_word_diffs(actual, expected, drop_stopwords=True, tokenizer=tokenizer)
 
         # Human-readable diagnostics
         num_msgs: List[str] = []
@@ -388,11 +485,15 @@ class AnswerPrecisionMetric(MetricPattern):
                 "line_diffs": line_diffs,
             },
             "threshold": self.threshold,
+            "language": language_info["language"],
+            "stemming": language_info["stemming"],
             "config": {
                 "numeric_tolerance_abs": self.config.numeric_tolerance_abs,
                 "numeric_tolerance_rel": self.config.numeric_tolerance_rel,
                 "require_expected_present": self.config.require_expected_present,
-                "stopwords_count": len(self.config.token_stopwords),
+                "stopwords_language": language_info["stopwords_language"],
+                "stopwords_count": language_info["stopwords_count"],
+                "use_stemming": self.config.use_stemming,
             },
         }
 

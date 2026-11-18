@@ -6,13 +6,12 @@ in relation to a reference answer.
 Score calculation: Weighted average of precision@k across relevant chunks
 '''
 from typing import List, Dict, Tuple, Any
-import json
 import re
 from math import exp
 from eval_lib.testcases_schema import EvalTestCase
 from eval_lib.metric_pattern import MetricPattern
 from eval_lib.llm_client import chat_complete
-from eval_lib.utils import extract_json_block
+from eval_lib.judge_json import ask_judge_json
 
 
 class ContextualPrecisionMetric(MetricPattern):
@@ -33,14 +32,14 @@ class ContextualPrecisionMetric(MetricPattern):
             f"CONTEXT CHUNK:\n{chunk}\n\n"
             "Reply ONLY with JSON: {\"relevant\": 1 | 0}"
         )
-        text, cost = await chat_complete(
-            self.model, [{"role": "user", "content": prompt}], temperature=0.0
+        def _relevant_flag(data: Dict[str, Any]) -> None:
+            int(data["relevant"])  # KeyError / ValueError / TypeError -> retry
+
+        data, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=0.0, expect=dict, validate=_relevant_flag,
         )
-        try:
-            rel = int(json.loads(extract_json_block(text))["relevant"])
-            return rel, cost or 0.0
-        except Exception as e:
-            raise RuntimeError(f"Bad LLM relevance JSON: {e}\n{text}")
+        return int(data["relevant"]), cost
 
     # ------------------------------------------------------------------ #
     async def evaluate(self, tc: EvalTestCase) -> Dict[str, Any]:

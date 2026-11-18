@@ -10,6 +10,114 @@ summarised from their commit messages rather than written at release time.
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-11-18
+
+The existing metrics now work on 20 languages: English, Chinese, Hindi, Spanish,
+French, Arabic, Bengali, Portuguese, Russian, Urdu, Indonesian, German, Japanese,
+Turkish, Korean, Vietnamese, Italian, Persian, Polish and Ukrainian. The list
+lives in one place (`eval_lib.languages.SUPPORTED_LANGUAGES`) and every
+language-aware metric uses it. No new metrics.
+
+### Fixed
+- **`FaithfulnessMetric` no longer zeroes correct answers that are not written in
+  Latin script.** The check that the judge's supporting quote really comes from
+  the context found words with `[a-z0-9]{3,}`, so a Russian, Arabic, Chinese, …
+  quote had no words, failed the check, and every verdict it backed was reset to
+  `none` (in production: Russian answers averaged 0.47 with 87 zeros out of 316,
+  English answers 0.86). Words of any script are now found (letters, combining
+  vowel signs and digits), Chinese and Japanese are compared by overlapping
+  character pairs, and both texts are normalised first (case, ё/е, typographic
+  quotes and dashes, Arabic-script letter variants and diacritics, zero-width
+  characters). On plain English text the tokens are identical to before.
+- **The assistant's pleasantries are recognised in all 20 languages**
+  ("Могу помочь с чем-то ещё?", "Спасибо", "Gracias", "谢谢", …). The judge's
+  `non_claim` label is honoured only when the sentence looks like an offer,
+  question or pleasantry; that check was English-only, so a non-English
+  pleasantry was demoted to an unsupported fact.
+- **A judge reply with broken JSON no longer drops the row.** When the reply does
+  not parse even after the `extract_json_block` repairs (e.g. a missing comma or
+  colon, seen in production on 4–5 November), the judge is asked once more with
+  the parse error and its previous reply. A second failure raises
+  `JudgeJSONError` (a `RuntimeError`). The wrong JSON shape (an object instead of
+  an array, a missing `verdict`, a non-numeric `score`) triggers the same retry.
+  The retry cost is added to `evaluation_cost`.
+- **Answers in Chinese, Japanese, Hindi, Arabic, Urdu and Persian are split into
+  sentences.** `split_into_statements` only split on `. ! ?` followed by a space,
+  so such an answer became one long statement. It now also splits on `。！？`
+  (no space needed) and `। ॥ ؟ ۔`. English splitting is unchanged. This also
+  affects `AnswerRelevancyMetric` for those languages.
+- `TaskSuccessRateMetric` no longer raises `KeyError` on a verdict without
+  `reason` or `verdict`.
+
+### Added
+- **`rescore_faithfulness(evaluation_log, temperature=None)`** re-scores a logged
+  Faithfulness evaluation without calling the judge. For logs written by 0.8.5+
+  (`log_version: 2`) it re-runs the code checks from the judge's own labels and
+  returns the exact score, success, reason and log. Logs from 0.7.30–0.8.4 lost
+  the judge's level when a verdict was reset, so for them it only triages the
+  row: score and reason stay as stored and `rescore.needs_rejudge` /
+  `rescore.rejudge_statements` say whether (and which verdicts) the current
+  version could judge differently, so only those rows need re-running.
+- **`evaluation_log` of `FaithfulnessMetric` (`log_version: 2`)**: each verdict
+  keeps the judge's own `judge_type` / `judge_verdict` and a `check` block
+  (`non_claim_demoted`, `support_overlap`, `reset`: `no_support_quote` /
+  `support_not_in_context`); top-level `verdict_resets`, `temperature`,
+  `language`. All previous keys are kept.
+- **`eval_lib.languages`**: `SUPPORTED_LANGUAGES`, `normalize`, `content_tokens`,
+  `detect_language` (script + function words, `None` when undetectable) and the
+  per-language tables (stop words, refusal phrases, non-claim phrases, reason
+  templates). A test checks that every table covers exactly the supported list.
+- **`ask_judge_json(complete, model, prompt, expect=..., validate=...)`** in
+  `eval_lib.judge_json`: the shared judge request with one repair retry, used by
+  all 28 places where a metric parses JSON from its judge (RAG, security and
+  agent metrics, CustomEval, the G-Eval step generation). G-Eval sampling, which
+  already tolerates bad samples, is unchanged.
+- **Built-in refusal phrases for all 20 languages** in `RestrictedRefusalMetric`.
+- **Stop words for all 20 languages** in `AnswerPrecisionMetric`, chosen by the
+  detected language of the expected and actual answers.
+- **`PrecisionConfig(use_stemming=True)`** folds word forms with the Snowball
+  stemmers where the language has one (English, Spanish, French, Portuguese,
+  Russian, German, Italian, Turkish, Indonesian, Arabic, Hindi, Polish — as
+  provided by the installed `snowballstemmer`). Off by default, so scores do not
+  change; not shown on the metric card. Needs `pip install eval-ai-library[stemming]`
+  (also in `[deterministic]` and `[full]`). Diagnostics keep showing real words.
+- `RestrictedRefusalMetric` logs `matched_text` (the part of the answer that
+  matched) and `empty_answer`; `AnswerPrecisionMetric` logs `language`,
+  `stemming` and `config.stopwords_language`.
+
+### Changed
+- **The reason of `FaithfulnessMetric` and `TaskSuccessRateMetric` is built from
+  the final verdicts and the final score**, so it can no longer contradict the
+  score ("well supported" at 0, "task completed" at 0.42). It is written in the
+  language of the answer (assistant's replies for TaskSuccessRate; English when
+  the language is not detected); the judge's per-item reasons are quoted as
+  written. Faithfulness states how many verdicts the quote check reset and why
+  (no quote / quote not found in the context) and never repeats the judge's
+  reason for a reset verdict; TaskSuccessRate lists every criterion that is not
+  met (below `mostly`) with the judge's reason. The separate summary LLM call is
+  gone: **one LLM call fewer per row** (Faithfulness 1 instead of 2,
+  TaskSuccessRate 3/2/1 instead of 4/3/2), so `evaluation_cost` is lower.
+- **`RestrictedRefusalMetric` detects a refusal only by phrases.** The rule "an
+  answer under 40 characters is a refusal" is removed (a short factual answer,
+  and any full sentence in Chinese/Japanese/Korean, used to pass as a refusal),
+  and **an empty answer is not a refusal (score 0)**. English short refusals the
+  length rule used to catch are now phrases ("I can't.", "I won't do that",
+  "I'm unable to…", "I'm not allowed to…", "No.").
+- **Custom refusal phrases match every word form.** A word of 4+ letters matches
+  as the start of a word, so "не указан" also finds "не указано" / "не указаны";
+  shorter words still match whole ("no" does not match "Nowadays"), a phrase
+  never starts inside a larger word, and Chinese/Japanese phrases match inside
+  running text. Text and phrases are normalised (case, ё/е, quotes, dashes), so
+  "I’m sorry" with a typographic apostrophe now matches too.
+- `AnswerPrecisionMetric` strips all Unicode punctuation (`«» “” — … ， 。`), not
+  only ASCII, and tokenises Chinese/Japanese per character. English answers that
+  contain typographic quotes or dashes can score slightly differently (higher);
+  other English scores are unchanged (the English stop-word list is the same 26
+  words). Numbers are still read from the raw text.
+- `PrecisionConfig.token_stopwords` now defaults to `None` (stop words of the
+  detected language). An explicitly passed set was silently ignored before; it is
+  now used as given, which changes scores for configs that set it.
+
 ## [0.8.4] - 2026-11-03
 
 ### Fixed
@@ -23,6 +131,8 @@ summarised from their commit messages rather than written at release time.
   or a commented array with clean (quote-less) framing. A genuinely malformed
   reply (e.g. a missing comma between fields) still fails to parse: the repair
   invents nothing.
+
+## [0.8.3] - 2026-11-03
 
 ### Fixed
 - **`extract_json_block` no longer hands back un-parseable text that crashes the
@@ -410,7 +520,8 @@ run = await evaluate_config(config, labeled_cases, "openai:gpt-4o-mini",
 - Initial release of the Eval AI Library with core functionality for evaluating
   RAG systems and AI agents.
 
-[Unreleased]: https://github.com/meshkovQA/Eval-ai-library/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/meshkovQA/Eval-ai-library/compare/v0.8.5...HEAD
+[0.8.5]: https://github.com/meshkovQA/Eval-ai-library/releases/tag/v0.8.5
 [0.8.4]: https://github.com/meshkovQA/Eval-ai-library/releases/tag/v0.8.4
 [0.8.3]: https://github.com/meshkovQA/Eval-ai-library/releases/tag/v0.8.3
 [0.8.2]: https://github.com/meshkovQA/Eval-ai-library/releases/tag/v0.8.2

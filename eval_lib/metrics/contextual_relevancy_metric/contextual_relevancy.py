@@ -14,7 +14,8 @@ import numpy as np
 from eval_lib.testcases_schema import EvalTestCase
 from eval_lib.metric_pattern import MetricPattern
 from eval_lib.llm_client import chat_complete
-from eval_lib.utils import score_agg, extract_json_block
+from eval_lib.judge_json import ask_judge_json, list_of_objects_with
+from eval_lib.utils import score_agg
 
 # weights for each verdict category
 VERDICT_WEIGHTS = {
@@ -87,13 +88,10 @@ class ContextualRelevancyMetric(MetricPattern):
             "status) is at least \"minor\" - never \"none\".\n"
             "- Use \"none\" ONLY for a segment about a DIFFERENT entity or completely unrelated to the question."
         )
-        resp, cost = await chat_complete(
-            self.model,
-            [{"role": "user", "content": prompt}],
-            temperature=0.0
+        verdicts, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=0.0, expect=list, validate=list_of_objects_with("verdict"),
         )
-        raw = extract_json_block(resp)
-        verdicts = json.loads(raw)
         # compute weights list
         scores = [VERDICT_WEIGHTS.get(v["verdict"].lower(), 0.0)
                   for v in verdicts]

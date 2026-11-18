@@ -5,12 +5,12 @@ role and character throughout a multi-turn conversation.
 
 Score calculation: Softmax aggregation of adherence verdicts
 """
-import json
 from typing import List, Dict, Any, Tuple
 from eval_lib.testcases_schema import ConversationalEvalTestCase
 from eval_lib.metric_pattern import ConversationalMetricPattern
 from eval_lib.llm_client import chat_complete
-from eval_lib.utils import score_agg, extract_json_block
+from eval_lib.judge_json import ask_judge_json, list_of_objects_with
+from eval_lib.utils import score_agg
 
 
 # Verdict weights for role adherence levels
@@ -130,19 +130,12 @@ For each assistant reply, assign a verdict: "fully", "mostly", "partial", "minor
 Return JSON array:
 [{{"verdict": "fully|mostly|partial|minor|none", "reason": "<explanation>"}}, ...]"""
 
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0
+        verdicts, cost, text = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=0.0, expect=list, validate=list_of_objects_with("verdict"),
         )
 
         try:
-            raw_json = extract_json_block(text)
-            verdicts = json.loads(raw_json)
-
-            if not isinstance(verdicts, list):
-                raise ValueError("Expected JSON array of verdicts")
-
             # Calculate aggregated score from verdicts
             weights = [VERDICT_WEIGHTS.get(
                 v.get("verdict", "none"), 0.0) for v in verdicts]

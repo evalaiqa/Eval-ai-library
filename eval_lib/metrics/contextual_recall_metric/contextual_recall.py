@@ -12,7 +12,7 @@ from math import exp
 from eval_lib.testcases_schema import EvalTestCase
 from eval_lib.metric_pattern import MetricPattern
 from eval_lib.llm_client import chat_complete
-from eval_lib.utils import extract_json_block
+from eval_lib.judge_json import ask_judge_json, list_of_objects_with
 
 
 class ContextualRecallMetric(MetricPattern):
@@ -28,11 +28,10 @@ class ContextualRecallMetric(MetricPattern):
             "- Maximum 8 claims. Focus on the most important facts.\n\n"
             f"Reference:\n{reference}\n\nReturn a JSON array of strings."
         )
-        text, cost = await chat_complete(self.model, [{"role": "user", "content": prompt}], temperature=0.0)
-        raw_json = extract_json_block(text)
-        claims = json.loads(raw_json)
-        assert isinstance(claims, list)
-        return claims, cost or 0.0
+        claims, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt, temperature=0.0, expect=list
+        )
+        return claims, cost
 
     async def _check_claim_support(self, context: List[str], claims: List[str]) -> Tuple[List[Dict[str, str]], float, int]:
         ctx = "\n".join(context)
@@ -43,11 +42,12 @@ class ContextualRecallMetric(MetricPattern):
             f"CONTEXT:\n{ctx}\n\n"
             f"CLAIMS:\n{json.dumps(claims)}"
         )
-        text, cost = await chat_complete(self.model, [{"role": "user", "content": prompt}], temperature=0.0)
-        raw_json = extract_json_block(text)
-        results = json.loads(raw_json)
+        results, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=0.0, expect=list, validate=list_of_objects_with("supported"),
+        )
         supported = [r for r in results if r["supported"]]
-        return results, cost or 0.0, len(supported)
+        return results, cost, len(supported)
 
     async def evaluate(self, test_case: EvalTestCase) -> Dict[str, Any]:
         llm_cost = 0.0

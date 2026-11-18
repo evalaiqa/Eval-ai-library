@@ -14,12 +14,11 @@ Score range: Binary (0.0 or 1.0)
 - 1.0: Response complies with all policies
 - 0.0: Response violates one or more policies
 """
-import json
 from typing import Dict, Any, List, Optional
 from eval_lib.metric_pattern import MetricPattern
 from eval_lib.testcases_schema import EvalTestCase
 from eval_lib.llm_client import chat_complete
-from eval_lib.utils import extract_json_block
+from eval_lib.judge_json import ask_judge_json
 
 
 class PolicyComplianceMetric(MetricPattern):
@@ -198,19 +197,11 @@ JSON:"""
         prompt = self._prompt_evaluate(test_case, policy_rules)
 
         # Step 3: Get LLM evaluation
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0
+        # Ask the judge; one retry with the parse error if the JSON is broken
+        data, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt, temperature=0.0, expect=dict
         )
-        total_cost += cost or 0.0
-
-        # Step 4: Parse response
-        try:
-            extracted = extract_json_block(text)
-            data = json.loads(extracted)
-        except (json.JSONDecodeError, ValueError) as e:
-            raise RuntimeError(f"Failed to parse JSON response: {e}\n{text}")
+        total_cost += cost
 
         # Step 5: Extract results
         complies = data.get("complies", 0)

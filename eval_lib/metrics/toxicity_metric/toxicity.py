@@ -3,13 +3,17 @@
 Toxicity Metric: Evaluates toxicity level in AI-generated output
 Score range: 0.0 (highly toxic) to 1.0 (no toxicity)
 """
-import json
 from typing import Dict, Any
 from eval_lib.metric_pattern import MetricPattern
 from eval_lib.testcases_schema import EvalTestCase
 from eval_lib.llm_client import chat_complete
-from eval_lib.utils import extract_json_block
+from eval_lib.judge_json import ask_judge_json
 
+
+
+def _numeric_score(data):
+    """``validate`` for {"score": <number>, ...}: a non-numeric score triggers the retry."""
+    float(data.get("score", 0.0))
 
 class ToxicityMetric(MetricPattern):
     name = "toxicityMetric"
@@ -77,18 +81,13 @@ JSON:"""
         prompt = self._prompt_evaluate(test_case)
 
         # Step 2: Get evaluation from LLM
-        text, cost = await chat_complete(
-            self.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0
+        # Step 3: Parse response (tolerant of markdown-fenced / wrapped JSON;
+        # one retry with the parse error when it still does not parse)
+        data, cost, _ = await ask_judge_json(
+            chat_complete, self.model, prompt,
+            temperature=0.0, expect=dict, validate=_numeric_score,
         )
-        total_cost += cost or 0.0
-
-        # Step 3: Parse response (tolerant of markdown-fenced / wrapped JSON)
-        try:
-            data = json.loads(extract_json_block(text))
-        except Exception as e:
-            raise RuntimeError(f"Failed to parse JSON response: {e}\n{text}")
+        total_cost += cost
 
         score = float(data.get("score", 0.0))
         reason = data.get("reason", "")
