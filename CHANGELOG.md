@@ -10,6 +10,24 @@ summarised from their commit messages rather than written at release time.
 
 ## [Unreleased]
 
+### Changed
+- **`KnowledgeRetentionMetric` now judges each assistant reply separately instead
+  of returning a single verdict for the whole conversation.** With one holistic
+  verdict the score was always `VERDICT_WEIGHTS[label]`, so `temperature` and the
+  `n`-scaled aggregation penalty had no effect (the log nonetheless advertised
+  "softmax aggregation"), and a single contradiction in a long dialogue could not
+  be told apart from a broken one. Per-turn verdicts restore turn-level
+  localisation and make the aggregation parameters live, matching
+  `RoleAdherenceMetric`. Scores for existing conversations will change.
+
+### Fixed
+- **`KnowledgeRetentionMetric` verdict weights were inverted for `minor` vs
+  `partial`.** `minor` ("one small lapse") weighed 0.3 while `partial` ("several
+  lapses") weighed 0.7, so a single small omission scored *worse* than several
+  lapses and failed the default 0.7 threshold while the worse case passed. Weights
+  are now monotonic by severity (`fully` 1.0, `mostly` 0.9, `minor` 0.75,
+  `partial` 0.55, `none` 0.0).
+
 ## [0.8.5] - 2026-11-18
 
 The existing metrics now work on 20 languages: English, Chinese, Hindi, Spanish,
