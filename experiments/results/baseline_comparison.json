@@ -1,0 +1,194 @@
+{
+ "halubench_pubmedqa": {
+  "n": 299,
+  "TCVA T=0.1": {
+   "auroc": 0.8275,
+   "false_accept": 0.1667,
+   "false_reject": 0.2617,
+   "balanced_acc": 0.7858
+  },
+  "TCVA T=0.5": {
+   "auroc": 0.8897,
+   "false_accept": 0.1667,
+   "false_reject": 0.255,
+   "balanced_acc": 0.7891
+  },
+  "TCVA T=0.9": {
+   "auroc": 0.8805,
+   "false_accept": 0.38,
+   "false_reject": 0.0604,
+   "balanced_acc": 0.7798
+  },
+  "RAGAS": {
+   "auroc": 0.8222,
+   "false_accept": 0.0867,
+   "false_reject": 0.5772,
+   "balanced_acc": 0.6681
+  },
+  "DeepEval": {
+   "auroc": 0.8189,
+   "false_accept": 0.3867,
+   "false_reject": 0.0403,
+   "balanced_acc": 0.7865
+  },
+  "TCVA(T=0.5) minus RAGAS, 95% CI": [
+   0.0303,
+   0.1079
+  ]
+ },
+ "halubench_ragtruth": {
+  "n": 300,
+  "TCVA T=0.1": {
+   "auroc": 0.7158,
+   "false_accept": 0.2667,
+   "false_reject": 0.3867,
+   "balanced_acc": 0.6733
+  },
+  "TCVA T=0.5": {
+   "auroc": 0.7335,
+   "false_accept": 0.4067,
+   "false_reject": 0.3,
+   "balanced_acc": 0.6467
+  },
+  "TCVA T=0.9": {
+   "auroc": 0.7315,
+   "false_accept": 0.7867,
+   "false_reject": 0.1067,
+   "balanced_acc": 0.5533
+  },
+  "RAGAS": {
+   "auroc": 0.7904,
+   "false_accept": 0.44,
+   "false_reject": 0.1667,
+   "balanced_acc": 0.6967
+  },
+  "DeepEval": {
+   "auroc": 0.5171,
+   "false_accept": 0.98,
+   "false_reject": 0.04,
+   "balanced_acc": 0.49
+  },
+  "TCVA(T=0.5) minus RAGAS, 95% CI": [
+   -0.1126,
+   0.0021
+  ]
+ },
+ "halubench_financebench": {
+  "n": 298,
+  "TCVA T=0.1": {
+   "auroc": 0.9182,
+   "false_accept": 0.4,
+   "false_reject": 0.0473,
+   "balanced_acc": 0.7764
+  },
+  "TCVA T=0.5": {
+   "auroc": 0.9243,
+   "false_accept": 0.4,
+   "false_reject": 0.0473,
+   "balanced_acc": 0.7764
+  },
+  "TCVA T=0.9": {
+   "auroc": 0.9237,
+   "false_accept": 0.4,
+   "false_reject": 0.0473,
+   "balanced_acc": 0.7764
+  },
+  "RAGAS": {
+   "auroc": 0.8581,
+   "false_accept": 0.1,
+   "false_reject": 0.1959,
+   "balanced_acc": 0.852
+  },
+  "DeepEval": {
+   "auroc": 0.5591,
+   "false_accept": 0.86,
+   "false_reject": 0.0405,
+   "balanced_acc": 0.5497
+  },
+  "TCVA(T=0.5) minus RAGAS, 95% CI": [
+   0.026,
+   0.1056
+  ]
+ },
+ "summeval": {
+  "n": 172,
+  "TCVA T=0.1": {
+   "rho": 0.6578,
+   "mae": 0.2693
+  },
+  "TCVA T=0.5": {
+   "rho": 0.6599,
+   "mae": 0.2517
+  },
+  "TCVA T=0.9": {
+   "rho": 0.6837,
+   "mae": 0.3759
+  },
+  "RAGAS": {
+   "rho": 0.5928,
+   "mae": 0.2657
+  },
+  "DeepEval": {
+   "rho": 0.3593,
+   "mae": 0.4104
+  },
+  "TCVA(T=0.5) minus RAGAS, 95% CI": [
+   -0.0147,
+   0.1494
+  ]
+ },
+ "summeval_rel": {
+  "n": 196,
+  "TCVA T=0.1": {
+   "rho": 0.1509,
+   "mae": 0.438
+  },
+  "TCVA T=0.5": {
+   "rho": 0.1565,
+   "mae": 0.4551
+  },
+  "TCVA T=0.9": {
+   "rho": 0.1612,
+   "mae": 0.4678
+  },
+  "RAGAS": {
+   "rho": 0.1526,
+   "mae": 0.4141
+  },
+  "DeepEval": {
+   "rho": 0.3185,
+   "mae": 0.4212
+  },
+  "TCVA(T=0.5) minus RAGAS, 95% CI": [
+   -0.2059,
+   0.2002
+  ]
+ },
+ "usr": {
+  "n": 182,
+  "TCVA T=0.1": {
+   "rho": 0.0847,
+   "mae": 0.5624
+  },
+  "TCVA T=0.5": {
+   "rho": 0.1921,
+   "mae": 0.4976
+  },
+  "TCVA T=0.9": {
+   "rho": 0.1978,
+   "mae": 0.4728
+  },
+  "RAGAS": {
+   "rho": 0.1888,
+   "mae": 0.5383
+  },
+  "DeepEval": {
+   "rho": -0.0362,
+   "mae": 0.3642
+  },
+  "TCVA(T=0.5) minus RAGAS, 95% CI": [
+   -0.1189,
+   0.1226
+  ]
+ }
+}

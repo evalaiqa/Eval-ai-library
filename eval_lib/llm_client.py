@@ -303,6 +303,14 @@ def _get_client(provider: Provider):
 # ---------------------------------------------------------------------------
 
 
+def _rejects_temperature(error: Exception) -> bool:
+    """True when a provider's 400 says the model does not take `temperature`."""
+    message = str(error).lower()
+    return "temperature" in message and any(
+        marker in message for marker in ("deprecated", "not supported", "unsupported")
+    )
+
+
 async def _litellm_chat_complete(
     client,  # unused — kept for _HELPERS signature parity
     llm: LLMDescriptor,
@@ -344,11 +352,20 @@ async def _litellm_chat_complete(
         args.update(extra_kwargs)
 
     try:
-        response = await litellm.acompletion(
-            messages=messages,
-            temperature=temperature,
-            **args,
-        )
+        try:
+            response = await litellm.acompletion(
+                messages=messages,
+                temperature=temperature,
+                **args,
+            )
+        except litellm.BadRequestError as e:
+            # Some models reject the sampling temperature outright (e.g. the
+            # Claude 5 family: "`temperature` is deprecated for this model") and
+            # LiteLLM's drop_params only covers models it already knows about.
+            # Retry once without it; any other bad request is re-raised.
+            if not _rejects_temperature(e):
+                raise
+            response = await litellm.acompletion(messages=messages, **args)
     except litellm.AuthenticationError as e:
         provider_label = (
             llm.provider.value if isinstance(llm.provider, Provider) else str(llm.provider)

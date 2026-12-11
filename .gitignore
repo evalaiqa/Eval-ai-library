@@ -5,6 +5,8 @@ __pycache__/
 article.tex
 references.bib
 experiments/history.md
+article
+experiments/annotation
 
 # C extensions
 *.so

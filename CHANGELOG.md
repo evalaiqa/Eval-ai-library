@@ -27,6 +27,11 @@ summarised from their commit messages rather than written at release time.
   lapses and failed the default 0.7 threshold while the worse case passed. Weights
   are now monotonic by severity (`fully` 1.0, `mostly` 0.9, `minor` 0.75,
   `partial` 0.55, `none` 0.0).
+- **Judge calls to models that reject `temperature` no longer fail.** The Claude 5
+  family answers 400 "`temperature` is deprecated for this model", and LiteLLM's
+  `drop_params` only strips the parameter for models it already lists. The
+  LiteLLM path now retries once without `temperature` when a bad request names
+  it as deprecated/unsupported; every other bad request is raised unchanged.
 
 ## [0.8.5] - 2026-11-18
 
